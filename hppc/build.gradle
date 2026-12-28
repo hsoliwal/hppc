@@ -73,7 +73,7 @@ googleJavaFormat {
 
 ["apply", "check"].each { operation ->
   def forkTask = tasks.register("${operation}ForkOwnedJavaFormat",
-      com.carrotsearch.gradle.buildinfra.googlejavaformat.GoogleJavaFormatTask) {
+    com.carrotsearch.gradle.buildinfra.googlejavaformat.GoogleJavaFormatTask) {
     sourceFiles.from(files(forkOwnedJavaSources))
     formatterClasspath.from(configurations.named("googleJavaFormat"))
     formatterVersion = libs.versions.googleJavaFormat.get()

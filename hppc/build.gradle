@@ -43,7 +43,7 @@ task generateMainTemplates(type: GenerateTemplatesTask) {
 }
 
 compileJava {
-  dependsOn generateMainTemplates, "spotlessTemplatesApply"
+  dependsOn generateMainTemplates, "formatMainTemplates"
 
   options.compilerArgs.addAll([
     '--module-version',
@@ -56,60 +56,56 @@ task generateTestTemplates(type: GenerateTemplatesTask) {
   outputDir = file("$buildDir/generated/test/templates")
 }
 
-// Fork-added test files that carry their author's own copyright and SPDX header.
-// The project license-header step would replace that header with the Carrot Search
-// one, misattributing them, so they are formatted by the separate
-// 'forkOwnedJava' format below instead of the default java format.
+// Keep the authors' SPDX headers on these fork tests. Run the same formatter
+// and wildcard import checks on them, without the project's license rewrite.
 def forkOwnedJavaSources = [
   "src/test/java/com/carrotsearch/hppc/BitSetCapacityWordsTest.java",
   "src/test/java/com/carrotsearch/hppc/BitSetMaskScanTest.java"
 ]
 
-spotless {
-  java {
-    // Exclude templates and generated files, at least for now.
-    // Templates have comments around imports, which confuses GJF.
-    targetExclude([
-      "build/**",
-      "src/main/templates/**",
-      "src/test/templates/**"
-    ] + forkOwnedJavaSources)
+googleJavaFormat {
+  // Exclude templates, at least for now. Templates have comments
+  // around imports, which confuses GJF. Generated files (under the build
+  // folder) are excluded by default.
+  exclude "src/main/templates/**", "src/test/templates/**"
+  exclude(*forkOwnedJavaSources)
+}
+
+["apply", "check"].each { operation ->
+  def forkTask = tasks.register("${operation}ForkOwnedJavaFormat",
+      com.carrotsearch.gradle.buildinfra.googlejavaformat.GoogleJavaFormatTask) {
+    sourceFiles.from(files(forkOwnedJavaSources))
+    formatterClasspath.from(configurations.named("googleJavaFormat"))
+    formatterVersion = libs.versions.googleJavaFormat.get()
+    checkOnly = operation == "check"
+    if (operation == "check") {
+      mustRunAfter "applyForkOwnedJavaFormat"
+    }
   }
-
-  // The same steps the buildinfra plugin applies to java, except licenseHeaderFile.
-  format('forkOwnedJava', com.diffplug.gradle.spotless.JavaExtension, {
-    target forkOwnedJavaSources
-
-    encoding "UTF-8"
-    importOrder()
-    removeUnusedImports()
-    trimTrailingWhitespace()
-    endWithNewline()
-    addStep(new com.carrotsearch.gradle.buildinfra.spotless.ApplySpotlessFormattingPlugin.WildcardImportDetectorStep())
-
-    def gjf = googleJavaFormat(libs.versions.googleJavaFormat.get())
-    gjf.formatJavadoc(true)
-    gjf.reorderImports(true)
-    gjf.reflowLongStrings(false)
-  })
-
-  format('templates', com.diffplug.gradle.spotless.JavaExtension, {
-    target "$buildDir/generated/main/templates"
-
-    // This is needed to remove left-over conditional processing
-    // comments from within imports - gjf doesn't handle these well.
-    bumpThisNumberIfACustomStepChanges(1)
-    custom 'cleanimports', { str -> str.replaceAll('/\\*\\s*\\*/', "") }
-
-    lineEndings = 'UNIX'
-    endWithNewline()
-    googleJavaFormat(libs.versions.googleJavaFormat.get())
-  })
+  tasks.named("${operation}GoogleJavaFormat").configure { dependsOn forkTask }
 }
 
-tasks.named("spotlessTemplates").configure {
-  dependsOn(generateMainTemplates)
-}
+// Reformat sources generated from templates.
+tasks.register("formatMainTemplates", com.carrotsearch.gradle.buildinfra.googlejavaformat.GoogleJavaFormatTask, {
+  dependsOn generateMainTemplates
+
+  sourceFiles.from(fileTree(dir: generateMainTemplates.outputDir, include: "**/*.java"))
+  formatterClasspath.from(configurations.named("googleJavaFormat"))
+  formatterVersion = libs.versions.googleJavaFormat.get()
+  allowWildcardImports = true
+
+  // Remove left-over conditional processing comments from
+  // within imports - gjf doesn't handle these well.
+  doFirst {
+    sourceFiles.files.each { f ->
+      def before = f.getText("UTF-8")
+      def after = before.replaceAll('/\\*\\s*\\*/', "")
+      if (after != before) {
+        f.setText(after, "UTF-8")
+      }
+    }
+  }
+})
 
 compileTestJava {
   dependsOn generateTestTemplates
@@ -117,7 +113,7 @@ compileTestJava {
 
 // The sources jar includes generated (and reformatted) template sources.
 tasks.named('sourcesJar').configure {
-  dependsOn generateMainTemplates, 'spotlessTemplatesApply'
+  dependsOn generateMainTemplates, "formatMainTemplates"
 }
 
 sourceSets {
@@ -195,7 +191,7 @@ abstract class GenerateTemplatesTask extends DefaultTask {
         cause = ex
       }
       throw new GradleException("Template generation failed for ${project.path},\n  " +
-      "Command output at ${outputFile}:\n${outputFile.text}", cause)
+        "Command output at ${outputFile}:\n${outputFile.text}", cause)
     }
   }
 }
